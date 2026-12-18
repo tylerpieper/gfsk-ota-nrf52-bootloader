@@ -1,0 +1,101 @@
+/*
+ * Copyright (c) 2026 João Brázio (MIT License)
+ * Extended for Meshtastic authenticated GFSK DFU.
+ */
+#ifndef GDFU_CONFIG_H
+#define GDFU_CONFIG_H
+
+#include <stdint.h>
+
+#define GDFU_PROTOCOL_VERSION 1u
+#define GDFU_MAX_PAYLOAD 192u
+#define GDFU_BEACON_INTERVAL_MS 5000u
+
+// Board model sent in the BEACON payload; set per board in board.mk. 0 = unknown.
+#ifndef GDFU_BOARD_ID
+#define GDFU_BOARD_ID 0u
+#endif
+
+#define GDFU_SESSION_TIMEOUT_MS 30000u
+#define GDFU_DATA_ACK_TIMEOUT_MS 2000u // target: receive window per idle tick
+// Proxy per-DATA attempt timeout (200 ms accommodates 85 ms lazy per-page erase before ACK).
+#define GDFU_DATA_RETRY_TIMEOUT_MS 200u
+#define GDFU_DATA_MAX_TX 40u
+
+// BEACON / SET_TX_POWER capabilities
+#define GDFU_CAP_FAST_LINK 0x01u
+#define GDFU_CAP_AUTH      0x02u
+#define GDFU_CAP_TEST      0x04u
+
+#define GDFU_FAST_TURNAROUND_US 3000u
+#define GDFU_WINDOW_FRAMES 4u
+#define GDFU_CONTROL_TIMEOUT_MS 10000u
+#define GDFU_MAX_RETRIES 5u
+#define GDFU_FINISH_ACK_WINDOW_MS 12000u
+#define GDFU_FINISH_ACK_TIMEOUT_MS 2000u
+
+#define GDFU_DEFAULT_TX_POWER_DBM 10u
+#define GDFU_MIN_TX_POWER_DBM 1u
+#define GDFU_MAX_TX_POWER_DBM 22u
+_Static_assert(GDFU_DEFAULT_TX_POWER_DBM >= GDFU_MIN_TX_POWER_DBM &&
+               GDFU_DEFAULT_TX_POWER_DBM <= GDFU_MAX_TX_POWER_DBM,
+               "GDFU default TX power must sit inside [min, max]");
+
+// With no authenticated START received in this window, a target with a valid app reboots into it.
+#ifndef GDFU_IDLE_TIMEOUT_MS
+#define GDFU_IDLE_TIMEOUT_MS 600000u
+#endif
+
+#define GDFU_PROFILE_ID_433    1u
+#define GDFU_PROFILE_ID_868    2u
+#define GDFU_PROFILE_ID_915    3u
+#define GDFU_PROFILE_ID_CUSTOM 0xFFu
+
+typedef enum
+{
+  GDFU_PROFILE_433 = GDFU_PROFILE_ID_433,
+  GDFU_PROFILE_868 = GDFU_PROFILE_ID_868,
+  GDFU_PROFILE_915 = GDFU_PROFILE_ID_915,
+  GDFU_PROFILE_CUSTOM = GDFU_PROFILE_ID_CUSTOM,
+} gdfu_profile_id_t;
+
+#ifndef GDFU_PROFILE
+#define GDFU_PROFILE GDFU_PROFILE_ID_915
+#endif
+
+// Two SX1262 GFSK RF modes
+#define GDFU_RF_MODE_NARROW 0u // 250 kHz ch: 80 kbps, +-28 kHz dev, 187.2 kHz RX BW (0x12)
+#define GDFU_RF_MODE_WIDE   1u // 500 kHz ch: 250 kbps, +-100 kHz dev, 467.0 kHz RX BW (0x09)
+
+#define GDFU_RX_BANDWIDTH_NARROW_HZ 187200u
+#define GDFU_RX_BANDWIDTH_WIDE_HZ   467000u
+#define GDFU_RX_BANDWIDTH_433_HZ    GDFU_RX_BANDWIDTH_NARROW_HZ
+#define GDFU_RX_BANDWIDTH_868_HZ    GDFU_RX_BANDWIDTH_NARROW_HZ
+#define GDFU_RX_BANDWIDTH_915_HZ    GDFU_RX_BANDWIDTH_NARROW_HZ
+
+#define GDFU_BITRATE_NARROW_BPS     80000u
+#define GDFU_DEVIATION_NARROW_HZ    28000u
+#define GDFU_RX_BW_REG_NARROW       0x12u // 187.2 kHz DSB
+
+#define GDFU_BITRATE_WIDE_BPS       250000u
+#define GDFU_DEVIATION_WIDE_HZ      100000u
+#define GDFU_RX_BW_REG_WIDE         0x09u // 467.0 kHz DSB
+
+#if GDFU_PROFILE == GDFU_PROFILE_ID_433
+#define GDFU_FREQUENCY_HZ 433175000u
+#define GDFU_RX_BANDWIDTH_HZ GDFU_RX_BANDWIDTH_433_HZ
+#elif GDFU_PROFILE == GDFU_PROFILE_ID_868
+#define GDFU_FREQUENCY_HZ 864100000u
+#define GDFU_RX_BANDWIDTH_HZ GDFU_RX_BANDWIDTH_868_HZ
+#elif GDFU_PROFILE == GDFU_PROFILE_ID_915
+#define GDFU_FREQUENCY_HZ 915000000u
+#define GDFU_RX_BANDWIDTH_HZ GDFU_RX_BANDWIDTH_915_HZ
+#else
+#error "GDFU_PROFILE must be GDFU_PROFILE_ID_433, GDFU_PROFILE_ID_868 or GDFU_PROFILE_ID_915"
+#endif
+
+#define GDFU_BITRATE_BPS   GDFU_BITRATE_NARROW_BPS
+#define GDFU_DEVIATION_HZ  GDFU_DEVIATION_NARROW_HZ
+#define GDFU_PREAMBLE_BITS 32u
+
+#endif

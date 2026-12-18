@@ -84,6 +84,7 @@ enum {
     ITF_NUM_TOTAL
 };
 
+#if CFG_TUD_MSC
 uint8_t desc_configuration_cdc_msc[] =
 {
   // Interface count, string index, total length, attribute, power in mA
@@ -95,6 +96,7 @@ uint8_t desc_configuration_cdc_msc[] =
   // Interface number, string index, EP Out & EP In address, EP size
   TUD_MSC_DESCRIPTOR(ITF_NUM_MSC, STRID_MSC, 0x03, 0x83, 64),
 };
+#endif
 
 uint8_t desc_configuration_cdc_only[] =
 {
@@ -112,12 +114,19 @@ uint8_t desc_configuration_cdc_only[] =
 uint8_t const * tud_descriptor_configuration_cb(uint8_t index)
 {
   (void) index; // for multiple configurations
+#if CFG_TUD_MSC
   return _cdc_only ? desc_configuration_cdc_only : desc_configuration_cdc_msc;
+#else
+  return desc_configuration_cdc_only;
+#endif
 }
 
 // Enumerate as CDC + MSC or CDC only
 void usb_desc_init(bool cdc_only)
 {
+#if !CFG_TUD_MSC
+  cdc_only = true;
+#endif
   _cdc_only = cdc_only;
 
   if ( cdc_only )

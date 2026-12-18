@@ -84,6 +84,18 @@
 #define DISPLAY_TITLE         "HT-n5262"
 
 //--------------------------------------------------------------------+
+// Radio (SX1262) GFSK DFU configuration
+//--------------------------------------------------------------------+
+#define SX1262_SPI_INSTANCE   2
+#define SX1262_CS_PIN         _PINNUM(0, 24)
+#define SX1262_RESET_PIN      _PINNUM(0, 25)
+#define SX1262_BUSY_PIN       _PINNUM(0, 17)
+#define SX1262_DIO1_PIN       _PINNUM(0, 20)
+#define SX1262_SCK_PIN        _PINNUM(0, 19)
+#define SX1262_MOSI_PIN       _PINNUM(0, 22)
+#define SX1262_MISO_PIN       _PINNUM(0, 23)
+
+//--------------------------------------------------------------------+
 // BLE OTA
 //--------------------------------------------------------------------+
 #define BLEDIS_MANUFACTURER   "Heltec AutoMation"

@@ -95,11 +95,17 @@ SECTIONS
     __dfu_peer_start = .;
     KEEP(*(.noinit.dfu_peer))
     __dfu_peer_end = .;
+    . = ORIGIN(NOINIT) + 0x40;
+    __gdfu_auth_start = .;
+    KEEP(*(.noinit.gdfu_auth))
+    __gdfu_auth_end = .;
     *(.noinit*)
   } > NOINIT
 
   /* Symbols of the script itself: with LTO, a C symbol in an expression resolves to its IR placeholder. */
   ASSERT(__dfu_peer_start == ORIGIN(NOINIT) && __dfu_peer_end > __dfu_peer_start, "BLE DFU peer data must start NOINIT, where the application writes it")
+  ASSERT(__dfu_peer_end <= ORIGIN(NOINIT) + 0x40, "BLE DFU peer data must fit in first 64 bytes of NOINIT")
+  ASSERT(__gdfu_auth_start == ORIGIN(NOINIT) + 0x40, "GDFU auth handoff must start at NOINIT + 0x40")
 
   .fault_record (NOLOAD) :
   {

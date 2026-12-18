@@ -68,8 +68,18 @@
 #include "nrf_mbr.h"
 #include "pstorage.h"
 #include "nrfx_nvmc.h"
+#include "nrf_wdt.h"
 #include "fault_record.h"
 #include "dfu_ble_svc.h"
+
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+#include "gdfu_auth.h"
+#endif
+
+#if defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
+#include "ble_proxy.h"
+#include "gdfu_proxy.h"
+#endif
 
 #ifdef NRF_USBD
 
@@ -141,11 +151,20 @@ static bool _ota_cable_exit = false;
 bool _sd_inited = false;
 
 bool is_ota(void) {
+#if defined(GFSK_DFU) && (GFSK_DFU == 1)
+  return false; // GFSK builds never use SoftDevice pstorage/dfu_transport_ble
+#else
   return _ota_dfu;
+#endif
 }
 
 static void check_dfu_mode(void);
+#if !defined(GFSK_DFU_REPEATER) || (GFSK_DFU_REPEATER != 1)
 static uint32_t ble_stack_init(void);
+#endif
+#if defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
+static void proxy_run(void);
+#endif
 
 // The SoftDevice must only be initialized if a chip reset has occurred.
 // Soft reset (jump ) from application must not reinitialize the SoftDevice.
@@ -174,6 +193,9 @@ int main(void) {
 
   board_init();
   bootloader_init();
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+  gdfu_auth_ingest_handoff();
+#endif
   PRINTF("Bootloader Start\r\n");
   led_state(STATE_BOOTLOADER_STARTED);
 
@@ -223,7 +245,7 @@ int main(void) {
   NVIC_SystemReset();
 }
 
-#ifdef NRF_USBD
+#if defined(NRF_USBD) && (!defined(GFSK_DFU_COMPANION) || (GFSK_DFU_COMPANION != 1))
 // VBUSDETECT can read 0 for a short time after a reset that followed usb_teardown().
 static bool vbus_detected_settled(void) {
   for (uint32_t waited_ms = 0;; waited_ms += 10) {
@@ -233,11 +255,11 @@ static bool vbus_detected_settled(void) {
   }
 }
 #else
-// No USB peripheral (nRF52832): never take the cabled gate.
+// No USB peripheral (nRF52832) or Companion mode: never take the cabled gate.
 #define vbus_detected_settled() false
 #endif
 
-#ifdef NRF_USBD
+#if defined(NRF_USBD) && (!defined(GFSK_DFU) || (GFSK_DFU != 1))
 // No app, nothing connected, VBUS 0 -> 1 held 250 ms in the OTA wait: leave it so the cabled gate runs.
 #define OTA_VBUS_DEBOUNCE_MS 250
 APP_TIMER_DEF(_ota_vbus_timer);
@@ -381,6 +403,70 @@ static void check_dfu_mode(void) {
     (*dbl_reset_mem) = 0;
   }
 
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+  // Do NOT let USB VBUS hijack an explicit OTA_GFSK reset or power-loss retry
+  // (when bank 0 is erased and 0xFF100 still holds valid auth) into UF2 mode.
+  gdfu_auth_record_t auth_rec;
+  bool const have_auth_rec = gdfu_auth_load(&auth_rec);
+  bool const force_gfsk_retry = !valid_app && have_auth_rec && !serial_only_dfu && !uf2_dfu && !double_reset && !dfu_start;
+  bool const vbus_present = (!valid_app && !have_auth_rec) && vbus_detected_settled();
+  if (vbus_present && !dfu_start) uf2_dfu = true;
+
+  if (force_gfsk_retry || ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset)) {
+    _ota_dfu = true;
+  }
+
+  if (dfu_start || !valid_app) {
+    dfu_indicator_on();
+    if (!valid_app) screen_set_title("NO FIRMWARE");
+    if (_ota_dfu) {
+      #ifdef BOARD_HAS_DISPLAY
+        if (board_display_init()) {
+          screen_draw_ble();
+        }
+      #endif
+      led_state(STATE_GFSK_ADVERTISING);
+      bootloader_dfu_start(true, 0, false);
+      usb_teardown();
+    } else {
+      led_state(STATE_USB_UNMOUNTED);
+      usb_init(serial_only_dfu);
+      if (APP_ASKS_FOR_SINGLE_TAP_RESET() || uf2_dfu || serial_only_dfu) {
+        bootloader_dfu_start(false, 3000, true);
+      } else {
+        bootloader_dfu_start(false, 0, false);
+      }
+      usb_teardown();
+      if (msc_factory_erase_pending()) {
+        NRF_POWER->GPREGRET = DFU_MAGIC_UF2_RESET;
+        NVIC_SystemReset();
+      }
+    }
+  }
+}
+#elif defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
+  bool const usb_dfu = serial_only_dfu || uf2_dfu || double_reset;
+  if (dfu_start || !valid_app) {
+    dfu_indicator_on();
+    if (!valid_app) screen_set_title("NO FIRMWARE");
+    if (usb_dfu) {
+      led_state(STATE_USB_UNMOUNTED);
+      usb_init(serial_only_dfu);
+      bootloader_dfu_start(false, double_reset ? 0 : 3000, !double_reset);
+      usb_teardown();
+      if (msc_factory_erase_pending()) {
+        NRF_POWER->GPREGRET = DFU_MAGIC_UF2_RESET;
+        NVIC_SystemReset();
+      }
+    } else {
+      mbr_init_sd();
+      _sd_inited = true;
+      ble_stack_init();
+      proxy_run();
+    }
+  }
+}
+#else
   // No valid app and a cable present: serve the UF2 drive instead of waiting for a phone.
   // Without a host the 3 s timeout below falls through to the OTA wait.
   // An OTA entry with a valid app takes the settled read too, only to seed the cable watch.
@@ -435,6 +521,9 @@ static void check_dfu_mode(void) {
     }
   }
 }
+#endif
+
+#if !defined(GFSK_DFU_REPEATER) || (GFSK_DFU_REPEATER != 1)
 
 // Initializes the SotdDevice by following SD specs section
 // "Master Boot Record and SoftDevice initializaton procedure"
@@ -457,6 +546,11 @@ static uint32_t ble_stack_init(void) {
   uint32_t ram_start = (uint32_t) __sd_ram_end__;
 
   ble_cfg_t blecfg;
+#if defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
+  varclr(&blecfg);
+  blecfg.common_cfg.vs_uuid_cfg.vs_uuid_count = 9;
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_COMMON_CFG_VS_UUID, &blecfg, ram_start));
+#endif
 
   // Configure the maximum number of connections.
   varclr(&blecfg);
@@ -497,6 +591,49 @@ static uint32_t ble_stack_init(void) {
 
   return NRF_SUCCESS;
 }
+#endif
+
+#if defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
+uint64_t gdfu_proxy_random_u64(void) {
+  uint8_t bytes[8] = { 0 };
+  uint8_t avail = 0;
+  while (avail < sizeof(bytes)) {
+    sd_rand_application_bytes_available_get(&avail);
+  }
+  sd_rand_application_vector_get(bytes, sizeof(bytes));
+  uint64_t v = 0;
+  for (int i = 0; i < 8; i++) v = (v << 8) | bytes[i];
+  return v;
+}
+
+static void proxy_run(void) {
+  #ifdef BOARD_HAS_DISPLAY
+    board_display_init();
+  #endif
+  led_state(STATE_GFSK_ADVERTISING);
+  gdfu_proxy_start();
+  ble_proxy_init();
+
+  bool was_connected = false;
+  for (;;) {
+    if (nrf_wdt_started_check(NRF_WDT)) {
+      for (uint8_t i = 0; i < 8; i++) nrf_wdt_reload_request_set(NRF_WDT, i);
+    }
+    app_sched_execute();
+    gdfu_proxy_poll(board_millis());
+    ble_proxy_poll();
+
+    bool const connected = ble_proxy_connected();
+    if (connected != was_connected) {
+      led_state(connected ? STATE_BLE_CONNECTED : STATE_GFSK_ADVERTISING);
+      was_connected = connected;
+    }
+  #ifdef BOARD_HAS_DISPLAY
+    screen_proxy_tick(board_millis());
+  #endif
+  }
+}
+#endif
 
 //--------------------------------------------------------------------+
 // Error Handler
@@ -556,9 +693,11 @@ uint32_t proc_ble(void) {
         break;
     }
 
-    // from dfu_transport_ble
+#if !defined(GFSK_DFU_REPEATER) || (GFSK_DFU_REPEATER != 1)
+    // from dfu_transport_ble, or ble_proxy.c in companion proxy build
     extern void ble_evt_dispatch(ble_evt_t* p_ble_evt);
     ble_evt_dispatch(evt);
+#endif
   }
 
   return err;

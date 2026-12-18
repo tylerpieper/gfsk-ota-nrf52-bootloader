@@ -91,8 +91,11 @@ enum {
   STATE_WRITING_STARTED,
   STATE_WRITING_FINISHED,
   STATE_BLE_CONNECTED,
-  STATE_BLE_DISCONNECTED
+  STATE_BLE_DISCONNECTED,
+  STATE_GFSK_ADVERTISING
 };
+
+uint32_t board_millis(void);
 
 void led_pwm_init(uint32_t led_index, uint32_t led_pin);
 void led_pwm_teardown(void);
@@ -132,7 +135,7 @@ bool is_ota(void);
 #error "board.h defines both DISPLAY_PIN_SCK and DISPLAY_PIN_SDA - pick one display bus"
 #endif
 
-#if defined(DISPLAY_PIN_SCK) || defined(DISPLAY_PIN_SDA)
+#if (defined(DISPLAY_PIN_SCK) || defined(DISPLAY_PIN_SDA)) && !defined(GDFU_NO_DISPLAY)
 #define BOARD_HAS_DISPLAY   1
 #endif
 
@@ -153,6 +156,9 @@ bool board_display_init(void);
 void board_display_teardown(void);
 void screen_draw_drag(void);
 void screen_draw_ble(void);
+#if defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
+void screen_proxy_tick(uint32_t now_ms);
+#endif
 // Both redraw only once a screen is up. A title replaces the board name;
 // NULL restores it.
 void screen_set_title(char const* title);

@@ -50,6 +50,10 @@ void SysTick_Handler(void) {
   led_tick();
 }
 
+uint32_t board_millis(void) {
+  return _systick_count;
+}
+
 void button_init(uint32_t pin) {
   if (BUTTON_PULL == NRF_GPIO_PIN_PULLDOWN) {
     nrf_gpio_cfg_sense_input(pin, BUTTON_PULL, NRF_GPIO_PIN_SENSE_HIGH);
@@ -454,6 +458,15 @@ void led_state(uint32_t state) {
       secondary_cycle_length = 300;
       #else
       primary_cycle_length = 300;
+      #endif
+      break;
+
+    case STATE_GFSK_ADVERTISING:
+      new_rgb_color = 0x00ffff;
+      #ifdef LED_SECONDARY_PIN
+      secondary_cycle_length = 1000;
+      #else
+      primary_cycle_length = 1000;
       #endif
       break;
 

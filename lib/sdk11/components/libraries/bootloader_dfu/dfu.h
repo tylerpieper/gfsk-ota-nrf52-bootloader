@@ -132,6 +132,12 @@ uint32_t dfu_sd_image_swap(void);
  */
 uint32_t dfu_init_pkt_complete(void);
 
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+void dfu_gfsk_set_lazy_erase(bool enable);
+uint32_t dfu_gfsk_data_received(void);
+void dfu_gfsk_preerase_range(uint32_t data_offset, uint32_t len);
+#endif
+
 #endif // DFU_H__
 
 /** @} */

@@ -27,6 +27,23 @@
 
 #include "boards.h"
 
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+#include <string.h>
+#include "nrf_wdt.h"
+#include "nrfx_nvmc.h"
+
+static bool     s_gfsk_lazy_erase = false;
+static uint32_t s_gfsk_erased_pages[8]; // 256 bits covers 1 MiB (256 * 4 KiB pages)
+
+static inline void dfu_gfsk_wdt_feed(void)
+{
+    if ( nrf_wdt_started_check(NRF_WDT) )
+    {
+        for (uint8_t i = 0; i < 8u; i++) nrf_wdt_reload_request_set(NRF_WDT, i);
+    }
+}
+#endif
+
 static dfu_state_t                  m_dfu_state;                /**< Current DFU state. */
 static uint32_t                     m_image_size;               /**< Size of the image that will be transmitted. */
 
@@ -117,12 +134,27 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
     }
     else
     {
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+        if (s_gfsk_lazy_erase)
+        {
+            memset(s_gfsk_erased_pages, 0, sizeof(s_gfsk_erased_pages));
+            dfu_gfsk_wdt_feed();
+            nrfx_nvmc_page_erase(DFU_BANK_0_REGION_START);
+            dfu_gfsk_wdt_feed();
+            s_gfsk_erased_pages[0] |= 1u;
+            pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
+            return;
+        }
+#endif
         uint32_t const page_count = NRFX_CEIL_DIV(m_image_size, CODE_PAGE_SIZE);
 
         for ( uint32_t i = 0; i < page_count; i++ )
         {
             uint32_t const addr = DFU_BANK_0_REGION_START + i * CODE_PAGE_SIZE;
             PRINTF("Erase 0x%08lX\r\n", addr);
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+            dfu_gfsk_wdt_feed();
+#endif
             nrfx_nvmc_page_erase(addr);
         }
 
@@ -385,8 +417,22 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             }
             else
             {
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+                if (s_gfsk_lazy_erase)
+                {
+                    dfu_gfsk_preerase_range(m_data_received, data_length);
+                    nrfx_nvmc_words_write(DFU_BANK_0_REGION_START + m_data_received, p_data, data_length / 4u);
+                    pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_data, data_length);
+                }
+                else
+                {
+                    flash_nrf5x_write(DFU_BANK_0_REGION_START + m_data_received, p_data, data_length, false);
+                    pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_data, data_length);
+                }
+#else
                 flash_nrf5x_write(DFU_BANK_0_REGION_START + m_data_received, p_data, data_length, false);
                 pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_data, data_length);
+#endif
             }
 
             m_data_received += data_length;
@@ -399,7 +445,11 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             }
             else
             {
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+              if ( !is_ota() && !s_gfsk_lazy_erase ) flash_nrf5x_flush(false);
+#else
               if ( !is_ota() ) flash_nrf5x_flush(false);
+#endif
 
                 // The entire image has been received. Return NRF_SUCCESS.
                 err_code = NRF_SUCCESS;
@@ -767,3 +817,54 @@ uint32_t dfu_sd_image_validate(void)
 
     return sd_mbr_command(&sd_mbr_cmd);
 }
+
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+void dfu_gfsk_set_lazy_erase(bool enable)
+{
+    s_gfsk_lazy_erase = enable;
+    if (!enable)
+    {
+        memset(s_gfsk_erased_pages, 0, sizeof(s_gfsk_erased_pages));
+    }
+}
+
+uint32_t dfu_gfsk_data_received(void)
+{
+    return m_data_received;
+}
+
+void dfu_gfsk_preerase_range(uint32_t data_offset, uint32_t len)
+{
+    if (!s_gfsk_lazy_erase || m_image_size == 0u || data_offset >= m_image_size || len == 0u)
+    {
+        return;
+    }
+    uint32_t end_off = data_offset + len;
+    if (end_off < data_offset || end_off > m_image_size)
+    {
+        end_off = m_image_size;
+    }
+    if (end_off > DFU_IMAGE_MAX_SIZE_FULL)
+    {
+        end_off = DFU_IMAGE_MAX_SIZE_FULL;
+    }
+    if (end_off <= data_offset)
+    {
+        return;
+    }
+
+    uint32_t const first_page = data_offset / CODE_PAGE_SIZE;
+    uint32_t const last_page  = (end_off - 1u) / CODE_PAGE_SIZE;
+    for (uint32_t p = first_page; p <= last_page && p < 256u; p++)
+    {
+        if ((s_gfsk_erased_pages[p >> 5] & (1u << (p & 31u))) == 0u)
+        {
+            uint32_t const addr = DFU_BANK_0_REGION_START + p * CODE_PAGE_SIZE;
+            dfu_gfsk_wdt_feed();
+            nrfx_nvmc_page_erase(addr);
+            dfu_gfsk_wdt_feed();
+            s_gfsk_erased_pages[p >> 5] |= (1u << (p & 31u));
+        }
+    }
+}
+#endif

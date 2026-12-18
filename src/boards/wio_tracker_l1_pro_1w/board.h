@@ -59,6 +59,20 @@
 
 #define DISPLAY_TITLE         "L1 PRO 1W"
 
+/*------------------------------------------------------------------*/
+/* RADIO (SX1262 + 1W PA) GFSK DFU configuration
+ * Note: P0.14 (LORA_PWR_EN) powers SX1262 + PA LDO; P1.08 is NOT RXEN on Pro 1W.
+ *------------------------------------------------------------------*/
+#define SX1262_SPI_INSTANCE   2
+#define SX1262_CS_PIN         _PINNUM(1, 14)
+#define SX1262_RESET_PIN      _PINNUM(1,  7)
+#define SX1262_BUSY_PIN       _PINNUM(1, 10)
+#define SX1262_DIO1_PIN       _PINNUM(0,  7)
+#define SX1262_SCK_PIN        _PINNUM(0, 30)
+#define SX1262_MOSI_PIN       _PINNUM(0, 28)
+#define SX1262_MISO_PIN       _PINNUM(0,  3)
+#define SX1262_POWER_EN_PIN   _PINNUM(0, 14)
+
 //--------------------------------------------------------------------+
 // BLE OTA
 //--------------------------------------------------------------------+

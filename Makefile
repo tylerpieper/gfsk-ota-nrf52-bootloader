@@ -40,8 +40,26 @@ else
   LD_FILE = linker/$(MCU_SUB_VARIANT).ld
 endif
 
-GIT_VERSION := $(shell git describe --dirty --always --tags)
-GIT_SUBMODULE_VERSIONS := $(shell git submodule status | cut -d" " -f3,4 | paste -s -d" " -)
+GIT_VERSION ?= $(shell git describe --dirty --always --tags)
+GIT_SUBMODULE_VERSIONS ?= $(shell git submodule status | cut -d" " -f3,4 | paste -s -d" " -)
+
+ifeq ($(GFSK_DFU_REPEATER),1)
+  ifeq ($(GFSK_DFU_COMPANION),1)
+    $(error GFSK_DFU_REPEATER=1 and GFSK_DFU_COMPANION=1 are mutually exclusive)
+  endif
+  CFLAGS += -DGFSK_DFU=1 -DGFSK_DFU_REPEATER=1
+  BUILD_SUFFIX := -gfsk
+else ifeq ($(GFSK_DFU_COMPANION),1)
+  CFLAGS += -DGFSK_DFU=1 -DGFSK_DFU_COMPANION=1 -DUSB_MSC_UF2=0
+  BUILD_SUFFIX := -companion
+endif
+
+ifeq ($(GDFU_NO_DISPLAY),1)
+  CFLAGS += -DGDFU_NO_DISPLAY=1
+endif
+ifeq ($(GDFU_ALLOW_UNAUTH),1)
+  CFLAGS += -DGDFU_ALLOW_UNAUTH=1
+endif
 
 # compiled file name
 OUT_NAME = $(BOARD)_bootloader-$(GIT_VERSION)
@@ -99,8 +117,8 @@ BMP_PORT ?= $(shell ls -1 /dev/cu.usbmodem????????1 | head -1)
 GDB_BMP = $(GDB) -ex 'target extended-remote $(BMP_PORT)' -ex 'monitor swdp_scan' -ex 'attach 1'
 
 # Build directory
-BUILD = _build/build-$(BOARD)
-BIN = _bin/$(BOARD)
+BUILD = _build/build-$(BOARD)$(BUILD_SUFFIX)
+BIN = _bin/$(BOARD)$(BUILD_SUFFIX)
 
 # MCU_SUB_VARIANT can be nrf52 (nrf52832), nrf52833, nrf52840
 ifeq ($(MCU_SUB_VARIANT),nrf52)
@@ -145,15 +163,42 @@ C_SRC += $(NRFX_PATH)/drivers/src/nrfx_nvmc.c
 C_SRC += $(NRFX_PATH)/mdk/system_$(MCU_SUB_VARIANT).c
 
 # SDK 11 files: serial + OTA DFU
-C_SRC += $(SDK11_PATH)/libraries/bootloader_dfu/bootloader.c
-C_SRC += $(SDK11_PATH)/libraries/bootloader_dfu/bootloader_settings.c
-C_SRC += $(SDK11_PATH)/libraries/bootloader_dfu/bootloader_util.c
-C_SRC += $(SDK11_PATH)/libraries/bootloader_dfu/dfu_transport_serial.c
-C_SRC += $(SDK11_PATH)/libraries/bootloader_dfu/dfu_transport_ble.c
-C_SRC += $(SDK11_PATH)/libraries/bootloader_dfu/dfu_single_bank.c
-C_SRC += $(SDK11_PATH)/ble/ble_services/ble_dfu/ble_dfu.c
-C_SRC += $(SDK11_PATH)/ble/ble_services/ble_dis/ble_dis.c
-C_SRC += $(SDK11_PATH)/drivers_nrf/pstorage/pstorage_raw.c
+C_SRC += $(SDK11_PATH)/libraries/bootloader_dfu/bootloader.c \
+  $(SDK11_PATH)/libraries/bootloader_dfu/bootloader_settings.c \
+  $(SDK11_PATH)/libraries/bootloader_dfu/bootloader_util.c \
+  $(SDK11_PATH)/libraries/bootloader_dfu/dfu_transport_serial.c \
+  $(SDK11_PATH)/libraries/bootloader_dfu/dfu_single_bank.c \
+  $(SDK11_PATH)/drivers_nrf/pstorage/pstorage_raw.c
+
+ifeq ($(GFSK_DFU_REPEATER),1)
+  C_SRC += \
+    src/radio/dfu_transport_radio.c \
+    src/radio/gdfu_auth.c \
+    src/radio/gdfu_frame.c \
+    src/radio/gdfu_radio_hal.c \
+    src/radio/gdfu_radio_port_nrf.c \
+    src/radio/gdfu_radio_profile.c \
+    src/radio/gdfu_state.c \
+    $(NRFX_PATH)/drivers/src/nrfx_spim.c
+  IPATH += src/radio
+else ifeq ($(GFSK_DFU_COMPANION),1)
+  C_SRC += \
+    src/radio/gdfu_frame.c \
+    src/radio/gdfu_radio_hal.c \
+    src/radio/gdfu_radio_port_nrf.c \
+    src/radio/gdfu_radio_profile.c \
+    src/proxy/ble_name.c \
+    src/proxy/ble_proxy.c \
+    src/proxy/gdfu_proxy.c \
+    src/proxy/gdfu_proxy_state.c \
+    $(NRFX_PATH)/drivers/src/nrfx_spim.c
+  IPATH += src/radio src/proxy
+else
+  C_SRC += \
+    $(SDK11_PATH)/libraries/bootloader_dfu/dfu_transport_ble.c \
+    $(SDK11_PATH)/ble/ble_services/ble_dfu/ble_dfu.c \
+    $(SDK11_PATH)/ble/ble_services/ble_dis/ble_dis.c
+endif
 
 # Latest SDK files: peripheral drivers
 C_SRC += $(SDK_PATH)/libraries/timer/app_timer.c
@@ -184,10 +229,8 @@ C_SRC += src/boards/$(BOARD)/pinconfig.c
 
 # USB Application ( MSC + UF2 )
 C_SRC += \
-	src/usb/msc_uf2.c \
 	src/usb/usb_desc.c \
-	src/usb/usb.c \
-	src/usb/uf2/ghostfat.c
+	src/usb/usb.c
 
 # TinyUSB stack
 C_SRC += \
@@ -195,8 +238,14 @@ C_SRC += \
 	$(TUSB_PATH)/common/tusb_fifo.c \
 	$(TUSB_PATH)/device/usbd.c \
 	$(TUSB_PATH)/class/cdc/cdc_device.c \
-	$(TUSB_PATH)/class/msc/msc_device.c \
 	$(TUSB_PATH)/tusb.c
+
+ifneq ($(GFSK_DFU_COMPANION),1)
+C_SRC += \
+	src/usb/msc_uf2.c \
+	src/usb/uf2/ghostfat.c \
+	$(TUSB_PATH)/class/msc/msc_device.c
+endif
 
 endif
 
@@ -410,6 +459,8 @@ linkermap: $(BUILD)/$(OUT_NAME).out
 $(BUILD)/%.o: %.c | $(BUILD)
 	@echo CC $(notdir $<)
 	@$(CC) $(CFLAGS) $(INC_PATHS) -c -o $@ $<
+
+$(BUILD)/nrfx_spim.o: CFLAGS += -Wno-unused-variable
 
 # Assemble files
 $(BUILD)/%.o: %.S | $(BUILD)

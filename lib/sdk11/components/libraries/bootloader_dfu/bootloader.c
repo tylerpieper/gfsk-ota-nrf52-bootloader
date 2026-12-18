@@ -32,6 +32,11 @@
 
 #include "boards.h"
 
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+#include "dfu_transport_radio.h"
+#include "gdfu_auth.h"
+#endif
+
 #ifdef NRF_USBD
 #include "tusb.h"
 #endif
@@ -232,10 +237,11 @@ bool bootloader_app_is_valid(void)
 }
 
 
-static void bootloader_settings_save(bootloader_settings_t * p_settings)
+static void bootloader_settings_save(bootloader_settings_t * p_settings, bool wipe_gdfu_auth)
 {
   if ( is_ota() )
   {
+    (void) wipe_gdfu_auth;
     uint32_t err_code = pstorage_clear(&m_bootsettings_handle, sizeof(bootloader_settings_t));
     APP_ERROR_CHECK(err_code);
 
@@ -244,8 +250,29 @@ static void bootloader_settings_save(bootloader_settings_t * p_settings)
   }
   else
   {
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+    __attribute__((aligned(4))) gdfu_auth_record_t saved_auth;
+    bool const keep_auth = !wipe_gdfu_auth && gdfu_auth_load(&saved_auth);
+    if ( nrf_wdt_started_check(NRF_WDT) )
+    {
+      for (uint8_t i=0; i<8; i++) nrf_wdt_reload_request_set(NRF_WDT, i);
+    }
+    nrfx_nvmc_page_erase(BOOTLOADER_SETTINGS_ADDRESS);
+    if ( nrf_wdt_started_check(NRF_WDT) )
+    {
+      for (uint8_t i=0; i<8; i++) nrf_wdt_reload_request_set(NRF_WDT, i);
+    }
+    nrfx_nvmc_words_write(BOOTLOADER_SETTINGS_ADDRESS, (uint32_t *) p_settings, sizeof(bootloader_settings_t) / 4);
+    if ( keep_auth )
+    {
+      nrfx_nvmc_words_write(BOOTLOADER_SETTINGS_ADDRESS + GDFU_AUTH_FLASH_OFFSET,
+                            (const uint32_t *) &saved_auth, sizeof(saved_auth) / 4);
+    }
+#else
+    (void) wipe_gdfu_auth;
     nrfx_nvmc_page_erase(BOOTLOADER_SETTINGS_ADDRESS);
     nrfx_nvmc_words_write(BOOTLOADER_SETTINGS_ADDRESS, (uint32_t *) p_settings, sizeof(bootloader_settings_t) / 4);
+#endif
 
     pstorage_callback_handler(&m_bootsettings_handle, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_settings, sizeof(bootloader_settings_t));
   }
@@ -267,7 +294,7 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     settings.bank_1      = BANK_INVALID_APP;
 
     m_update_status      = BOOTLOADER_SETTINGS_SAVING;
-    bootloader_settings_save(&settings);
+    bootloader_settings_save(&settings, true);
   }
   else if (update_status.status_code == DFU_UPDATE_SD_COMPLETE)
   {
@@ -281,7 +308,7 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     settings.sd_image_start = update_status.sd_image_start;
 
     m_update_status         = BOOTLOADER_SETTINGS_SAVING;
-    bootloader_settings_save(&settings);
+    bootloader_settings_save(&settings, false);
   }
   else if (update_status.status_code == DFU_UPDATE_BOOT_COMPLETE)
   {
@@ -294,7 +321,7 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     settings.app_image_size = update_status.app_size;
 
     m_update_status         = BOOTLOADER_SETTINGS_SAVING;
-    bootloader_settings_save(&settings);
+    bootloader_settings_save(&settings, false);
   }
   else if (update_status.status_code == DFU_UPDATE_SD_SWAPPED)
   {
@@ -318,7 +345,7 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     settings.app_image_size = 0;
 
     m_update_status         = BOOTLOADER_SETTINGS_SAVING;
-    bootloader_settings_save(&settings);
+    bootloader_settings_save(&settings, false);
   }
   else if (update_status.status_code == DFU_TIMEOUT)
   {
@@ -326,7 +353,11 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     uint32_t err_code;
     if ( is_ota() )
     {
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+      err_code = dfu_transport_radio_close();
+#else
       err_code = dfu_transport_ble_close();
+#endif
     }else
     {
       err_code = dfu_transport_serial_close();
@@ -342,7 +373,7 @@ void bootloader_dfu_update_process(dfu_update_status_t update_status)
     settings.bank_0      = BANK_INVALID_APP;
     settings.bank_1      = p_bootloader_settings->bank_1;
 
-    bootloader_settings_save(&settings);
+    bootloader_settings_save(&settings, false);
   }
   else if (update_status.status_code == DFU_RESET)
   {
@@ -385,7 +416,11 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
 
   if ( ota )
   {
+#if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
+    return dfu_transport_radio_update_start();
+#else
     err_code = dfu_transport_ble_update_start();
+#endif
   }else
   {
     // DFU mode with timeout can be
